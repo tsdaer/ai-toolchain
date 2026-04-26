@@ -12,6 +12,7 @@ import com.intellij.util.ui.JBUI
 import net.miginfocom.swing.MigLayout
 import java.awt.BorderLayout
 import java.awt.Component
+import java.awt.Dimension
 import javax.swing.*
 import javax.swing.table.DefaultTableCellRenderer
 import javax.swing.table.DefaultTableModel
@@ -31,6 +32,10 @@ class TemplateEditDialog(
     private val responsePathField = JTextField(existingTemplate?.responsePath ?: "choices.0.message.content")
 
     private val reasoningPathField = JTextField(existingTemplate?.reasoningPath ?: "choices.0.message.reasoning_content")
+
+    // 新增：头像 URL 字段
+    private val userAvatarUrlField = JBTextField(existingTemplate?.userAvatarUrl ?: "", 30)
+    private val aiAvatarUrlField = JBTextField(existingTemplate?.aiAvatarUrl ?: "", 30)
 
     // 表头键值对表格
     private val headersTableModel = DefaultTableModel(arrayOf("Key", "Value"), 0)
@@ -110,31 +115,43 @@ class TemplateEditDialog(
 
 
     override fun createCenterPanel(): JComponent {
-        val panel = JPanel(MigLayout("fillx, wrap 2", "[right]10[grow]"))
-        panel.border = JBUI.Borders.empty(10)
+        // 左侧表单面板 (Name, Method, URL, Body, Response Path, Reasoning Path, User/AI Avatar URL)
+        val leftPanel = JPanel(MigLayout("fillx, wrap 2", "[right]10[grow]"))
+        leftPanel.border = JBUI.Borders.empty(10)
 
-        panel.add(JLabel("Name:"))
-        panel.add(nameField, "growx")
+        leftPanel.add(JLabel("Name:"))
+        leftPanel.add(nameField, "growx")
 
-        panel.add(JLabel("Method:"))
-        panel.add(methodCombo, "growx")
+        leftPanel.add(JLabel("Method:"))
+        leftPanel.add(methodCombo, "growx")
 
-        panel.add(JLabel("URL:"))
-        panel.add(urlField, "growx")
+        leftPanel.add(JLabel("URL:"))
+        leftPanel.add(urlField, "growx")
 
-        panel.add(JLabel("Body:"))
-        panel.add(JScrollPane(bodyArea), "grow, span")
+        leftPanel.add(JLabel("Body:"))
+        // 给 Body 区域一个合适的滚动高度，避免占据过多空间
+        val bodyScroll = JScrollPane(bodyArea).apply { preferredSize = Dimension(400, 100) }
+        leftPanel.add(bodyScroll, "span, grow")
 
-        panel.add(JLabel("Response Path:"))
-        panel.add(responsePathField, "growx")
+        leftPanel.add(JLabel("Response Path:"))
+        leftPanel.add(responsePathField, "growx")
 
-        panel.add(JLabel("Reasoning Path:"))
-        panel.add(reasoningPathField, "growx")
+        leftPanel.add(JLabel("Reasoning Path:"))
+        leftPanel.add(reasoningPathField, "growx")
 
-        // Headers 表格
-        val headersPanel = JPanel(BorderLayout())
-        headersPanel.border = BorderFactory.createTitledBorder("Headers")
-        headersPanel.add(JScrollPane(headersTable), BorderLayout.CENTER)
+        leftPanel.add(JLabel("User Avatar URL:"))
+        leftPanel.add(userAvatarUrlField, "growx")
+
+        leftPanel.add(JLabel("AI Avatar URL:"))
+        leftPanel.add(aiAvatarUrlField, "growx")
+
+        // 右侧编辑面板：Headers 和 Placeholders 纵向排列
+        val rightPanel = JPanel(MigLayout("fillx, flowy", "[grow]"))
+
+        // Headers 表格区
+        val headersTitledPanel = JPanel(BorderLayout())
+        headersTitledPanel.border = BorderFactory.createTitledBorder("Headers")
+        headersTitledPanel.add(JScrollPane(headersTable), BorderLayout.CENTER)
         val headerButtonPanel = JPanel()
         val addHeaderBtn = JButton("Add Header").apply {
             addActionListener { headersTableModel.addRow(arrayOf("", "")) }
@@ -147,20 +164,16 @@ class TemplateEditDialog(
         }
         headerButtonPanel.add(addHeaderBtn)
         headerButtonPanel.add(removeHeaderBtn)
-        headersPanel.add(headerButtonPanel, BorderLayout.SOUTH)
+        headersTitledPanel.add(headerButtonPanel, BorderLayout.SOUTH)
+        rightPanel.add(headersTitledPanel, "grow")
 
-        panel.add(headersPanel, "span, grow")
-
-        // —— 占位符编辑区域 ——
-        val placeholderPanel = JPanel(BorderLayout())
-        placeholderPanel.border = BorderFactory.createTitledBorder("Placeholders")
-        placeholderPanel.add(JScrollPane(placeholderTable), BorderLayout.CENTER)
-
+        // Placeholders 表格区
+        val placeholderTitledPanel = JPanel(BorderLayout())
+        placeholderTitledPanel.border = BorderFactory.createTitledBorder("Placeholders")
+        placeholderTitledPanel.add(JScrollPane(placeholderTable), BorderLayout.CENTER)
         val placeholderButtonPanel = JPanel()
         val addPlaceholderBtn = JButton("Add").apply {
-            addActionListener {
-                placeholderTableModel.addRow(arrayOf(""))
-            }
+            addActionListener { placeholderTableModel.addRow(arrayOf("")) }
         }
         val removePlaceholderBtn = JButton("Remove").apply {
             addActionListener {
@@ -170,11 +183,15 @@ class TemplateEditDialog(
         }
         placeholderButtonPanel.add(addPlaceholderBtn)
         placeholderButtonPanel.add(removePlaceholderBtn)
-        placeholderPanel.add(placeholderButtonPanel, BorderLayout.SOUTH)
+        placeholderTitledPanel.add(placeholderButtonPanel, BorderLayout.SOUTH)
+        rightPanel.add(placeholderTitledPanel, "grow")
 
-        panel.add(placeholderPanel, "span, grow")
+        // 分割面板，左右可调整大小
+        val splitPane = JSplitPane(JSplitPane.HORIZONTAL_SPLIT, leftPanel, rightPanel)
+        splitPane.resizeWeight = 0.5  // 初始各占一半
+        splitPane.preferredSize = Dimension(800, 500)
 
-        return panel
+        return splitPane
     }
 
     fun getTemplate(): RequestTemplateBean {
@@ -204,6 +221,9 @@ class TemplateEditDialog(
         }
         bean.responsePath = responsePathField.text.trim()
         bean.reasoningPath = reasoningPathField.text.trim()
+        // 设置头像 URL
+        bean.userAvatarUrl = userAvatarUrlField.text.trim()
+        bean.aiAvatarUrl = aiAvatarUrlField.text.trim()
         return bean
     }
 }

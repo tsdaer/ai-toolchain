@@ -8,7 +8,9 @@ plugins {
     id("org.jetbrains.changelog") version "2.2.0"
 }
 
-repositories {
+val commonmarkVersion = "0.28.0"
+
+    repositories {
     mavenCentral()
     intellijPlatform {
         defaultRepositories()
@@ -19,10 +21,20 @@ dependencies {
     intellijPlatform {
         create("CL", "2025.2.5")
         testFramework(org.jetbrains.intellij.platform.gradle.TestFrameworkType.Platform)
-
         // Add necessary plugin dependencies for compilation here, example:
-        // bundledPlugin("com.intellij.java")
+        bundledPlugin("org.intellij.plugins.markdown")
     }
+    implementation("org.commonmark:commonmark:${commonmarkVersion}")
+    implementation("org.commonmark:commonmark-ext-gfm-tables:${commonmarkVersion}")
+    implementation("org.commonmark:commonmark-ext-gfm-strikethrough:${commonmarkVersion}")
+    implementation("org.commonmark:commonmark-ext-autolink:${commonmarkVersion}")
+    implementation("org.commonmark:commonmark-ext-task-list-items:${commonmarkVersion}")
+    implementation("org.commonmark:commonmark-ext-image-attributes:${commonmarkVersion}")
+    implementation("org.commonmark:commonmark-ext-footnotes:${commonmarkVersion}")
+    implementation("org.commonmark:commonmark-ext-gfm-alerts:${commonmarkVersion}")
+    implementation("org.commonmark:commonmark-ext-yaml-front-matter:${commonmarkVersion}")
+    implementation("org.commonmark:commonmark-ext-heading-anchor:${commonmarkVersion}")
+    implementation("org.commonmark:commonmark-ext-ins:${commonmarkVersion}")
 }
 
 // Configure IntelliJ Platform Gradle Plugin - read more: https://plugins.jetbrains.com/docs/intellij/tools-intellij-platform-gradle-plugin-extension.html

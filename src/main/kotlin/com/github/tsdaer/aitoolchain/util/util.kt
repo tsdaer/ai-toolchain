@@ -121,27 +121,27 @@ fun callAiApi(url: String, headers: List<KeyValuePair>, body: String): String {
     }
 }
 
-fun extractContentFromJson(json: String, contentPath: String, reasoningPath: String): String {
-    if (contentPath.isBlank()) return json
+// 提取结果的数据类，同时包含主内容与可选的推理内容
+data class ExtractedContent(val mainContent: String, val reasoning: String?)
+
+// 从 JSON 响应中提取主内容和推理内容（不再拼接）
+fun extractContentFromJson(json: String, contentPath: String, reasoningPath: String): ExtractedContent {
+    if (contentPath.isBlank()) return ExtractedContent(json, null)
 
     try {
         val root = JsonParser.parseString(json)
 
         // 提取主内容
-        val mainContent = extractByPath(root, contentPath) ?: return json
+        val mainContent = extractByPath(root, contentPath) ?: json
 
         // 提取推理内容
         val reasoning = if (reasoningPath.isNotBlank()) {
             extractByPath(root, reasoningPath)
         } else null
 
-        return if (!reasoning.isNullOrBlank()) {
-            "$mainContent\n\n[Thinking]\n$reasoning"
-        } else {
-            mainContent
-        }
+        return ExtractedContent(mainContent, reasoning)
     } catch (e: Exception) {
-        return json  // 解析失败返回原文
+        return ExtractedContent(json, null)  // 解析失败时返回原文，无推理
     }
 }
 
