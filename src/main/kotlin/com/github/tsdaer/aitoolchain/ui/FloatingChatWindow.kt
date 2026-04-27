@@ -21,21 +21,43 @@ import com.intellij.openapi.vfs.newvfs.events.VFileEvent
 import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBScrollPane
 import com.intellij.util.ui.JBUI
+import com.intellij.util.ui.UIUtil
 import java.awt.*
 import java.awt.event.*
 import java.io.File
+import java.util.UUID
 import javax.swing.*
-import javax.swing.event.DocumentEvent
-import javax.swing.event.DocumentListener
 
+/**
+ * 浮动 AI 聊天窗口，提供多会话管理、消息气泡展示、模板选择等功能。
+ *
+ * 窗口支持自由缩放、拖拽移动、置顶以及通过发送按钮或回车键发送消息。
+ * 系统提示词存放在项目 `.idea/ai-system-prompt.md` 文件中，可通过点击提示标签编辑。
+ *
+ * @param project 当前 IntelliJ 项目实例，用于访问文件系统和服务。
+ */
 class FloatingChatWindow private constructor(private val project: Project) : JDialog(null as Frame?, false) {
 
     // ────────────────── 服务引用 ──────────────────
     private val templateSettings = AiTemplateSettings.getInstance(project)
-    private val chatHistoryService = ChatHistoryService.getInstance(project)
+    private val chatHistoryService = ChatHistoryService.getInstance()
+    /** 当前选中的会话 ID，用于数据库查询。 */
+    private var currentSessionId: String? = null
+
+    /** 当前已加载的消息偏移量（用于分页）。 */
+    private var messagesOffset = 0
+    private val pageSize = 30
+
+    private var oldestLoadedTimestamp: Long = Long.MAX_VALUE
+
+    private var isSending = false
+
+    /** 是否正在加载更多消息（防止重复触发）。 */
+    private var isLoadingMore = false
 
     // ────────────────── UI 组件声明 ──────────────────
     private val templateCombo = ComboBox<String>()
+
     private val messageContainer = JPanel().apply {
         layout = BoxLayout(this, BoxLayout.Y_AXIS)
         background = JBColor.background()
@@ -47,28 +69,30 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
         horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
     }
 
-    private val inputField = JTextArea(3, 40).apply {
-        lineWrap = true
-        wrapStyleWord = true
-        font = UIManager.getFont("TextField.font") ?: font.deriveFont(12f)
-        border = JBUI.Borders.empty(2, 4)
-    }
-    private val sendButton = JButton("Send")
-
-    // 气泡水平固定边距（像素）
+    // 气泡水平边距（像素）
     private val bubbleHorizontalMargin = 40
 
-    // 会话管理
+    // 会话管理组件
     private lateinit var historyCombo: ComboBox<String>
     private lateinit var newChatBtn: JButton
     private lateinit var deleteChatBtn: JButton
 
+    // 交互区整体容器
+    private lateinit var interactionPanel: JPanel
+    // 文本输入区
+    private lateinit var messageTextArea: JTextArea
+    // 暂停按钮
+    private lateinit var pauseButton: JButton
+    // 发送按钮
+    private lateinit var sendButton: JButton
+
     // 未读会话 ID 集合（不持久化）
     private val unreadSessions = mutableSetOf<String>()
 
-    // 显示名到会话 ID 的映射（用于渲染器快速查找）
+    // 显示名到会话 ID 的映射（用于 ComboBox 渲染器快速查找）
     private val displayToId = mutableMapOf<String, String>()
 
+    // 系统提示词标签（可编辑）
     private val promptLabel = JLabel().apply {
         foreground = JBColor.GRAY
         font = font.deriveFont(12f)
@@ -78,10 +102,8 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
         })
     }
 
+    // 消息总线连接，用于监听文件变化
     private var messageBusConnection: com.intellij.util.messages.MessageBusConnection? = null
-
-    // 当前选中的会话
-    private var currentSession: ChatSession? = null
 
     // 窗口置顶按钮
     private val alwaysOnTopToggle = JToggleButton("📌").apply {
@@ -91,15 +113,12 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
         border = null
         font = font.deriveFont(Font.BOLD, 14f)
 
-        // 初始状态：默认不置顶，背景色与标题栏统一
         foreground = JBUI.CurrentTheme.Popup.headerForeground(false)
         background = JBUI.CurrentTheme.Popup.borderColor(true)
 
         addActionListener {
             isAlwaysOnTop = this.isSelected
-            // 根据选中状态切换背景色
             foreground = if (this.isSelected) {
-                // 激活状态：稍微亮一点或使用强调色
                 JBUI.CurrentTheme.Popup.headerForeground(true)
             } else {
                 JBUI.CurrentTheme.Popup.headerForeground(false)
@@ -107,11 +126,34 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
         }
     }
 
-    // ────────────────── 初始化 ──────────────────
+    // ────────────────── 伴生对象：单例控制 ──────────────────
+    companion object {
+        private val openWindows = mutableMapOf<Project, FloatingChatWindow>()
+
+        /**
+         * 为指定的项目显示或激活聊天窗口。
+         * 若窗口已打开则刷新数据并置前，否则创建新窗口并存储。
+         *
+         * @param project 目标项目
+         */
+        fun show(project: Project) {
+            val existing = openWindows[project]
+            if (existing != null && existing.isVisible) {
+                existing.refreshTemplateList()
+                existing.refreshSessionList()
+                existing.toFront()
+                existing.requestFocus()
+            } else {
+                FloatingChatWindow(project).also { openWindows[project] = it }
+            }
+        }
+    }
+
+    // ────────────────── 初始化块 ──────────────────
     init {
         title = "AI Chat"
         isUndecorated = true
-        size = Dimension(600, 500)
+        size = Dimension(800, 500)
         setLocationRelativeTo(null)
         layout = BorderLayout()
 
@@ -119,7 +161,7 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
         background = bgColor
         rootPane.border = BorderFactory.createLineBorder(JBColor.border(), 1)
 
-        // 确保容器背景色正确，否则在拉伸时会出现白色/黑色色块
+        // 确保容器背景色正确
         messageContainer.background = bgColor
         messageScrollPane.background = bgColor
         messageScrollPane.viewport.background = bgColor
@@ -127,12 +169,12 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
         // 容器大小变化时重新计算气泡宽度
         messageScrollPane.addComponentListener(object : ComponentAdapter() {
             override fun componentResized(e: ComponentEvent?) {
-                updateAllBubbleWidths()
+                SwingUtilities.invokeLater { updateAllBubbleWidths() }
             }
         })
 
+        // 初始化提示词标签并订阅文件变化
         updatePromptLabel()
-        // 订阅文件变化事件，实时响应 prompt.md 的修改
         val connection = project.messageBus.connect()
         messageBusConnection = connection
         val promptFile = getSystemPromptFile()
@@ -148,24 +190,121 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
             updateTheme()
         })
 
-
-        // ── 顶部：标题栏（含 Chat 会话管理） + Prompt 提示行 ──
+        // 构建窗口布局
         val northPanel = JPanel(BorderLayout())
         northPanel.add(createTitleBar(), BorderLayout.NORTH)
         northPanel.add(createPromptPanel(), BorderLayout.SOUTH)
         add(northPanel, BorderLayout.NORTH)
 
-        // ── 中部：聊天记录区域 ──
-        add(messageScrollPane, BorderLayout.CENTER)
+        val filePanel = JPanel(FlowLayout(FlowLayout.LEFT)).apply {
+            isOpaque = false
+            val addButton = IconButton(
+                text = "+",
+                size = Dimension(36, 36),
+                isRoundBorder = false,
+            ).apply {
+                isEnabled = false
+                toolTipText = "附件（开发中）"
+            }
+            add(addButton)
+        }
 
-        // ── 底部：输入区（模板选择 + 输入框 + 发送按钮） ──
-        add(createInputPanel(), BorderLayout.SOUTH)
+        // 文本输入区
+        messageTextArea = JTextArea().apply {
+            lineWrap = true
+            wrapStyleWord = true
+            rows = 5
+            border = null
+            background = UIUtil.getTextFieldBackground()
+            foreground = UIUtil.getTextFieldForeground()
+            font = UIUtil.getLabelFont()
+        }
+        val textInputScrollPane = JBScrollPane(messageTextArea).apply {
+            border = null
+            viewport.isOpaque = true
+            viewport.background = UIUtil.getTextFieldBackground()
+            isOpaque = true
+            verticalScrollBarPolicy = ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED
+            horizontalScrollBarPolicy = ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER
+        }
 
-        // 窗口右下角缩放手柄
+        // 底部参数面板（暂停 + 发送）
+        val paramPanel = JPanel(FlowLayout(FlowLayout.RIGHT)).apply {
+            isOpaque = false
+
+            pauseButton = IconButton(
+                text = "⏸",
+                size = Dimension(36, 36),
+                isRoundBorder = false,
+                foregroundColor = JBUI.CurrentTheme.Label.foreground()
+            ).apply {
+                toolTipText = "暂停生成"
+                addActionListener {
+                    // TODO: 实现真正的暂停逻辑
+                }
+            }
+
+            val sendIcon = UIManager.getIcon("Actions.Forward") ?: UIManager.getIcon("Actions.Execute")
+            sendButton = IconButton(
+                icon = sendIcon,
+                size = Dimension(36, 36),
+                isRoundBorder = false
+            ).apply {
+                toolTipText = "发送消息"
+                addActionListener { sendMessage() }
+            }
+
+            add(pauseButton)
+            add(sendButton)
+        }
+
+        // 交互区主面板（包含输入框和按钮）
+        interactionPanel = object : JPanel(BorderLayout()) {
+            init {
+                add(filePanel, BorderLayout.NORTH)
+                add(textInputScrollPane, BorderLayout.CENTER)
+                add(paramPanel, BorderLayout.SOUTH)
+                isOpaque = false
+                border = BorderFactory.createEmptyBorder(6, 6, 6, 6)
+                addPropertyChangeListener("ancestor") { _ ->
+                    repaint()
+                }
+            }
+
+            override fun paintComponent(g: Graphics) {
+                val g2d = g.create() as Graphics2D
+                g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                g2d.color = UIUtil.getTextFieldBackground()
+                g2d.fillRoundRect(0, 0, width - 1, height - 1, 15, 15)
+                g2d.dispose()
+                super.paintComponent(g)
+            }
+
+            override fun paintBorder(g: Graphics) {
+                val g2d = g.create() as Graphics2D
+                g2d.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                g2d.color = JBColor.border()
+                g2d.drawRoundRect(0, 0, width - 1, height - 1, 15, 15)
+                g2d.dispose()
+            }
+        }
+
+        // 将消息区和输入区分割
+        val splitPane = JSplitPane(JSplitPane.VERTICAL_SPLIT, messageScrollPane, interactionPanel).apply {
+            resizeWeight = 0.0
+            dividerSize = JBUI.scale(6)
+            border = null
+            dividerLocation = 400
+        }
+
+        add(splitPane, BorderLayout.CENTER)
+
+        // 安装缩放支持、事件绑定
         installResizeSupport()
-
-        // 事件绑定
         bindEvents()
+
+        // 监听滚动条以加载更多
+        setupLoadMoreOnScroll()
 
         addWindowListener(object : WindowAdapter() {
             override fun windowOpened(e: WindowEvent?) {
@@ -174,27 +313,12 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
             }
         })
 
-        // 先将窗口设为可见，再初始化数据，确保容器尺寸有效
         isVisible = true
     }
 
-    private fun updateTheme() {
-        val bgColor = JBUI.CurrentTheme.Popup.toolbarPanelColor()
-        background = bgColor
-        messageContainer.background = bgColor
-        messageScrollPane.background = bgColor
-        messageScrollPane.viewport.background = bgColor
+    // ────────────────── UI 构建方法 ──────────────────
 
-        // 刷新所有已存在的气泡主题
-        for (comp in messageContainer.components) {
-            if (comp is ChatMessageBubble) {
-                comp.refreshTheme()
-            }
-        }
-        SwingUtilities.updateComponentTreeUI(this)
-    }
-
-    // ────────────────── UI 创建方法 ──────────────────
+    /** 创建窗口顶部标题栏，包含会话管理、模板选择、置顶/关闭按钮。 */
     private fun createTitleBar(): JPanel {
         historyCombo = ComboBox<String>()
         historyCombo.setRenderer(object : DefaultListCellRenderer() {
@@ -208,20 +332,32 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
                 val comp = super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus)
                 if (value is String) {
                     val sessionId = displayToId[value]
-                    if (sessionId != null && unreadSessions.contains(sessionId)) {
-                        text = "●  $value"
+                    text = if (sessionId != null && unreadSessions.contains(sessionId)) {
+                        "●  $value"
                     } else {
-                        text = value
+                        value
                     }
                 }
                 return comp
             }
         })
-        newChatBtn = JButton("+").apply {
+        newChatBtn = IconButton(
+            text = "+",
+            size = Dimension(30, 30),
+            isRoundBorder = true,
+            cornerRadius = 8,
+            foregroundColor = JBUI.CurrentTheme.Label.foreground()
+        ).apply {
             toolTipText = "New Chat"
             addActionListener { createNewSession() }
         }
-        deleteChatBtn = JButton("🗑").apply {
+        deleteChatBtn = IconButton(
+            text = "🗑",
+            size = Dimension(30, 30),
+            isRoundBorder = true,
+            cornerRadius = 8,
+            foregroundColor = JBUI.CurrentTheme.Label.foreground()
+        ).apply {
             toolTipText = "Delete Chat"
             addActionListener { deleteCurrentSession() }
         }
@@ -232,7 +368,7 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
             border = JBUI.Borders.customLine(JBColor.border(), 0, 0, 1, 0)
         }
 
-        // 左侧：Chat 下拉 + 新建/删除按钮
+        // 左侧：会话管理
         val sessionPanel = JPanel(FlowLayout(FlowLayout.LEFT, 0, 0)).apply {
             isOpaque = false
             add(JLabel("Chat:").apply { foreground = JBUI.CurrentTheme.Label.foreground() })
@@ -242,14 +378,18 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
         }
         bar.add(sessionPanel, BorderLayout.WEST)
 
-        // 右侧：置顶按钮 + 关闭按钮
+        // 右侧：模板选择 + 置顶 + 关闭
         val rightPanel = JPanel(FlowLayout(FlowLayout.RIGHT, 0, 0)).apply {
             isOpaque = false
+            add(templateCombo)
             add(alwaysOnTopToggle)
-            val closeButton = JButton("✕").apply {
-                isContentAreaFilled = false
-                border = JBUI.Borders.empty(0, 8)
-                foreground = JBUI.CurrentTheme.Label.foreground()
+            val closeButton = IconButton(
+                text = "✕",
+                size = Dimension(30, 30),
+                isRoundBorder = true,
+                cornerRadius = 8,
+                foregroundColor = JBUI.CurrentTheme.Label.foreground()
+            ).apply {
                 font = font.deriveFont(Font.BOLD, 14f)
                 addActionListener { closeWindow() }
             }
@@ -257,7 +397,7 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
         }
         bar.add(rightPanel, BorderLayout.EAST)
 
-        // 拖拽监听
+        // 拖拽支持
         val dragListener = DragListener()
         bar.addMouseListener(dragListener)
         bar.addMouseMotionListener(dragListener)
@@ -265,112 +405,7 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
         return bar
     }
 
-    // 添加消息气泡与推理面板
-    private fun addMessageBubble(role: String, content: String, reasoning: String? = null) {
-        val template = getSelectedTemplate()
-
-        // 创建消息块
-        val block = MessageBlock(
-            role = role,
-            content = content,
-            reasoning = reasoning,
-            userAvatarUrl = template?.userAvatarUrl,
-            aiAvatarUrl = template?.aiAvatarUrl
-        )
-
-        // 计算并应用宽度
-        applyBlockWidth(block)
-
-        // 消息块本身已经包含头像和内容的左右布局，因此只需整体左对齐添加即可
-        // 但为了支持用户消息靠右、AI 靠左，我们用 FlowLayout 包装并设置对齐
-        val alignment = if (role == "user") FlowLayout.RIGHT else FlowLayout.LEFT
-        val wrapper = JPanel(FlowLayout(alignment, 0, 0)).apply {
-            isOpaque = false
-            add(block)
-        }
-
-        removeBottomGlue()
-        messageContainer.add(wrapper)
-        messageContainer.add(Box.createVerticalGlue())
-        messageContainer.revalidate()
-        messageContainer.repaint()
-
-        // 仅 AI 新消息滚动到底部
-        if (role == "assistant") {
-            SwingUtilities.invokeLater {
-                messageScrollPane.verticalScrollBar.value = messageScrollPane.verticalScrollBar.maximum
-            }
-        }
-    }
-
-    // 为 MessageBlock 设置最大宽度（根据角色使用不同比例）
-    private fun applyBlockWidth(block: MessageBlock) {
-        val viewport = messageScrollPane.viewport
-        val viewWidth = viewport.width
-        if (viewWidth <= 0) return
-
-        val ratio = if (block.role == "user") 0.6 else 0.75
-        val maxWidth = (viewWidth * ratio).toInt() - bubbleHorizontalMargin
-        block.setMaxContentWidth(maxWidth)
-    }
-
-    // 新增辅助方法：移除所有垂直胶水
-    private fun removeBottomGlue() {
-        val components = messageContainer.components
-        for (i in components.indices.reversed()) {
-            if (components[i] is Box.Filler) {
-                messageContainer.remove(i)
-            }
-        }
-    }
-
-
-    /**
-     * 确保消息容器底部只有一个垂直胶水，吸收额外空间，避免气泡之间被拉伸。
-     */
-    private fun ensureBottomGlue() {
-        removeBottomGlue()
-        messageContainer.add(Box.createVerticalGlue())
-        messageContainer.revalidate()
-        messageContainer.repaint()
-    }
-
-    private fun updateAllBubbleWidths() {
-        val viewport = messageScrollPane.viewport
-        val viewWidth = viewport.width
-        if (viewWidth <= 0) return
-
-        for (comp in messageContainer.components) {
-            if (comp is JPanel) { // wrapper
-                val block = comp.components.firstOrNull() as? MessageBlock
-                if (block != null) {
-                    val ratio = if (block.role == "user") 0.6 else 0.75
-                    val maxWidth = (viewWidth * ratio).toInt() - bubbleHorizontalMargin
-                    block.setMaxContentWidth(maxWidth)
-                }
-            }
-        }
-        messageContainer.revalidate()
-        messageContainer.repaint()
-    }
-
-    private fun updatePromptLabel() {
-        val prompt = getSystemPromptContent()
-        promptLabel.text = prompt
-        promptLabel.toolTipText = prompt.lines().firstOrNull() ?: prompt
-    }
-
-    private fun editDefaultSystemPrompt() {
-        val file = getSystemPromptFile()
-        if (!file.exists()) {
-            file.writeText("You are a helpful assistant")
-        }
-        val vf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(file)
-        if (vf != null) {
-            FileEditorManager.getInstance(project).openFile(vf, true)
-        }
-    }
-
+    /** 创建系统提示词显示条（可点击编辑）。 */
     private fun createPromptPanel(): JPanel {
         return JPanel(FlowLayout(FlowLayout.LEFT)).apply {
             border = JBUI.Borders.empty(2, 5)
@@ -379,61 +414,34 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
         }
     }
 
-    private fun createInputPanel(): JPanel {
-        val panel = JPanel(BorderLayout(5, 0))
-        panel.border = JBUI.Borders.empty(5)
-        panel.add(templateCombo, BorderLayout.WEST)
+    // ────────────────── 事件绑定 ──────────────────
 
-        // 输入区域使用 JScrollPane，但高度自适应，最大 6 行
-        val inputScrollPane = JBScrollPane(inputField).apply {
-            verticalScrollBarPolicy = JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED
-            horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
-            // 初始高度根据默认行数计算
-            val metrics = inputField.getFontMetrics(inputField.font)
-            val height = metrics.height * 3 + JBUI.scale(8)
-            preferredSize = Dimension(200, height)
-        }
-
-        // 监听文档变化，动态调整高度（上限 6 行）
-        inputField.document.addDocumentListener(object : DocumentListener {
-            private val maxRows = 6
-            override fun insertUpdate(e: DocumentEvent) = updateHeight()
-            override fun removeUpdate(e: DocumentEvent) = updateHeight()
-            override fun changedUpdate(e: DocumentEvent) = updateHeight()
-            private fun updateHeight() {
-                val metrics = inputField.getFontMetrics(inputField.font)
-                val lines = minOf(maxRows, inputField.lineCount.coerceAtLeast(1))
-                val newHeight = metrics.height * lines + JBUI.scale(8)
-                inputScrollPane.preferredSize = Dimension(inputScrollPane.preferredSize.width, newHeight)
-                inputScrollPane.revalidate()
-            }
-        })
-
-        panel.add(inputScrollPane, BorderLayout.CENTER)
-        panel.add(sendButton, BorderLayout.EAST)
-        return panel
-    }
-
-    // ────────────────── 事件绑定（回车/Shift+回车不变） ──────────────────
+    /** 绑定快捷键和组件事件。 */
     private fun bindEvents() {
-        sendButton.addActionListener { sendMessage() }
-
         historyCombo.addActionListener {
             if (historyCombo.selectedIndex >= 0) switchSession()
         }
 
+        // historyCombo 双击重命名
+        historyCombo.addMouseListener(object : MouseAdapter() {
+            override fun mouseClicked(e: MouseEvent) {
+                if (e.clickCount == 2 && SwingUtilities.isLeftMouseButton(e)) {
+                    renameCurrentSession()
+                }
+            }
+        })
+
         // 回车发送，Shift+回车换行
-        val inputMap = inputField.getInputMap(JComponent.WHEN_FOCUSED)
-        // 先将原来的 enter 动作设置为发送
+        val inputMap = messageTextArea.getInputMap(JComponent.WHEN_FOCUSED)
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "send")
-        // 显式注册 Shift+Enter 为插入换行，防止被覆盖
         inputMap.put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, InputEvent.SHIFT_DOWN_MASK), "insert-break")
-        inputField.actionMap.put("send", object : AbstractAction() {
+        messageTextArea.actionMap.put("send", object : AbstractAction() {
             override fun actionPerformed(e: ActionEvent) {
                 sendMessage()
             }
         })
 
+        // ESC 关闭窗口
         val escKey = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0)
         rootPane.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(escKey, "closeWindow")
         rootPane.actionMap.put("closeWindow", object : AbstractAction() {
@@ -441,11 +449,15 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
         })
     }
 
+    // ────────────────── 数据初始化 ──────────────────
+
+    /** 初始化模板列表、会话列表及系统提示词。若没有会话则自动创建。 */
     private fun initData() {
         refreshTemplateList()
         refreshSessionList()
 
-        if (chatHistoryService.sessions.isEmpty()) {
+        // 若数据库为空则自动创建会话
+        if (chatHistoryService.getSessions().isEmpty()) {
             createNewSession()
         } else {
             historyCombo.selectedIndex = 0
@@ -459,203 +471,333 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
         updatePromptLabel()
     }
 
-    // ────────────────── 窗口控制 ──────────────────
-    private fun closeWindow() {
-        messageBusConnection?.disconnect()
-        messageBusConnection = null
-        isVisible = false
-        dispose()
-        openWindows.remove(project)
-    }
-
-    // 自由缩放支持
-    private fun installResizeSupport() {
-        val resizeCorner = JPanel().apply {
-            preferredSize = Dimension(20, 20)
-            cursor = Cursor.getPredefinedCursor(Cursor.SE_RESIZE_CURSOR)
-            // 半透明灰色背景，便于发现
-            background = Color(128, 128, 128, 60)
-            // 可选：绘制一个简单的三角形
-            border = BorderFactory.createEmptyBorder()
-        }
-
-        // 用于记录拖拽起点
-        var startPoint: Point? = null
-        var startSize: Dimension? = null
-
-        resizeCorner.addMouseListener(object : MouseAdapter() {
-            override fun mousePressed(e: MouseEvent) {
-                startPoint = e.locationOnScreen
-                startSize = size
-            }
-        })
-
-        resizeCorner.addMouseMotionListener(object : MouseMotionAdapter() {
-            override fun mouseDragged(e: MouseEvent) {
-                val start = startPoint ?: return
-                val original = startSize ?: return
-                val current = e.locationOnScreen
-                val dx = current.x - start.x
-                val dy = current.y - start.y
-                size = Dimension(original.width + dx, original.height + dy)
-                validate()
-            }
-        })
-
-        // 添加到 layeredPane 并固定在右下角
-        layeredPane.add(resizeCorner, JLayeredPane.POPUP_LAYER)
-
-        addComponentListener(object : ComponentAdapter() {
-            override fun componentResized(e: ComponentEvent?) {
-                resizeCorner.setBounds(width - 22, height - 22, 20, 20)
-            }
-            override fun componentMoved(e: ComponentEvent?) {}
-        })
-
-        // 初始设置位置
-        resizeCorner.setBounds(width - 22, height - 22, 20, 20)
-    }
-
-    // 拖拽内部类
-    private inner class DragListener : MouseAdapter() {
-        private var startPoint: Point? = null
-        override fun mousePressed(e: MouseEvent) { startPoint = e.point }
-        override fun mouseDragged(e: MouseEvent) {
-            val current = e.locationOnScreen
-            startPoint?.let {
-                location = Point(current.x - it.x, current.y - it.y)
-            }
-        }
-    }
-
-    // ────────────────── prompt ──────────────────
-    private fun getSystemPromptFile(): File {
-        val ideaDir = File(project.basePath ?: System.getProperty("user.home"), ".idea")
-        if (!ideaDir.exists()) ideaDir.mkdirs()
-        return File(ideaDir, "ai-system-prompt.md")
-    }
-
-    private fun getSystemPromptContent(): String {
-        val file = getSystemPromptFile()
-        if (!file.exists()) {
-            file.writeText("You are a helpful assistant")
-        }
-        return try {
-            val vf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(file)
-            if (vf != null) VfsUtil.loadText(vf) else file.readText()
-        } catch (e: Exception) {
-            "You are a helpful assistant"
-        }
-    }
-
     // ────────────────── 模板相关 ──────────────────
+
+    /** 刷新模板下拉列表。 */
     private fun refreshTemplateList() {
         templateCombo.removeAllItems()
         templateSettings.templates.forEach { templateCombo.addItem(it.name) }
+        if (templateCombo.itemCount > 0) {
+            templateCombo.selectedIndex = 0
+        }
     }
 
+    /** 获取当前选中的模板对象。 */
     private fun getSelectedTemplate(): RequestTemplateBean? {
         val name = templateCombo.selectedItem as? String ?: return null
         return templateSettings.templates.find { it.name == name }
     }
 
     // ────────────────── 会话管理 ──────────────────
+
+    /** 刷新会话下拉列表，保留当前选中的会话。 */
     private fun refreshSessionList() {
-        val selectedSessionId = currentSession?.id
+        val selectedSessionId = currentSessionId
         historyCombo.removeAllItems()
         displayToId.clear()
 
-        chatHistoryService.sessions.forEach { session ->
+        chatHistoryService.getSessions().forEach { session ->
             val display = getSessionDisplayName(session)
             historyCombo.addItem(display)
             displayToId[display] = session.id
         }
 
-        // 根据ID恢复选中（而非显示名）
         if (selectedSessionId != null) {
             val item = displayToId.entries.firstOrNull { it.value == selectedSessionId }?.key
             if (item != null) historyCombo.selectedItem = item
         }
-        // 如果没有选中或找不到，默认选第一个
         if (historyCombo.selectedItem == null && historyCombo.itemCount > 0) {
             historyCombo.selectedIndex = 0
         }
     }
 
+    /**
+     * 生成会话的显示名称。
+     * 为避免额外查询，暂不显示消息数量，仅显示会话名。
+     */
     private fun getSessionDisplayName(session: ChatSession): String {
-        return "${session.name} (${session.messages.size})"
+        return session.name
     }
 
+    /** 创建新会话并立即切换过去。 */
     private fun createNewSession() {
-        val newSession = ChatSession()
-        newSession.name = "Chat ${chatHistoryService.sessions.size + 1}"
-        chatHistoryService.sessions.add(0, newSession)
-        currentSession = newSession
+        val newSession = ChatSession(
+            id = UUID.randomUUID().toString(),
+            name = generateNewSessionName()
+        )
+        chatHistoryService.addSession(newSession)
         refreshSessionList()
-        historyCombo.selectedIndex = 0
-        loadSessionMessages()
+        loadSessionMessages(newSession.id)
+        // 确保下拉框选中新会话
+        val display = displayToId.entries.firstOrNull { it.value == newSession.id }?.key
+        if (display != null) historyCombo.selectedItem = display
     }
 
-    private fun switchSession() {
-        val idx = historyCombo.selectedIndex
-        if (idx < 0 || idx >= chatHistoryService.sessions.size) return
-        val targetSession = chatHistoryService.sessions[idx]
-
-        // 如果目标会话就是当前会话，不需要重新加载
-        if (currentSession?.id == targetSession.id) return
-
-        currentSession = targetSession
-        loadSessionMessages()
-        targetSession.let { sess ->
-            if (unreadSessions.remove(sess.id)) {
-                historyCombo.repaint()
-            }
+    /**
+     * 生成新会话默认名称，格式为 "Chat N"，数字基于已有会话数量递增。
+     * 若名称冲突则追加时间戳。
+     */
+    private fun generateNewSessionName(): String {
+        val existingSessions = chatHistoryService.getSessions()
+        var base = "Chat ${existingSessions.size + 1}"
+        // 极低概率的冲突处理：若已存在同名，则追加毫秒后缀
+        while (existingSessions.any { it.name == base }) {
+            base = "Chat ${System.currentTimeMillis() % 10000}"
         }
+        return base
     }
 
-    private fun deleteCurrentSession() {
-        val idx = historyCombo.selectedIndex
-        if (idx < 0 || idx >= chatHistoryService.sessions.size) return
-        // 清理未读标记
-        val session = chatHistoryService.sessions[idx]
-        unreadSessions.remove(session.id)
+    /**
+     * 切换到下拉框选中的会话。
+     * 通过数据库加载该会话的第一页消息并重建 UI。
+     */
+    private fun switchSession() {
+        val selectedDisplay = historyCombo.selectedItem as? String ?: return
+        val sessionId = displayToId[selectedDisplay] ?: return
 
-        chatHistoryService.sessions.removeAt(idx)
+        if (currentSessionId == sessionId) return
+
+        currentSessionId = sessionId
+        // 清除未读标记
+        if (unreadSessions.remove(sessionId)) {
+            historyCombo.repaint()
+        }
+        loadSessionMessages(sessionId)
+    }
+
+    /**
+     * 删除当前选中的会话。
+     * 若数据库中没有剩余会话，则自动创建一个新会话。
+     */
+    private fun deleteCurrentSession() {
+        val sessionId = currentSessionId ?: return
+        unreadSessions.remove(sessionId)
+
+        chatHistoryService.deleteSession(sessionId)
+        currentSessionId = null
         refreshSessionList()
-        if (chatHistoryService.sessions.isEmpty()) {
+
+        if (chatHistoryService.getSessions().isEmpty()) {
             createNewSession()
         } else {
+            // 切换到列表第一个
             historyCombo.selectedIndex = 0
             switchSession()
         }
     }
 
-    private fun loadSessionMessages() {
-        messageContainer.removeAll()
-        currentSession?.messages?.forEach { msg ->
-            addMessageBubble(msg.role, msg.content, msg.reasoning)
+    /**
+     * 弹出对话框重命名当前选中的会话。
+     * 输入为空或取消时不执行任何操作。
+     */
+    private fun renameCurrentSession() {
+        val sessionId = currentSessionId ?: return
+        val session = chatHistoryService.getSession(sessionId) ?: return
+        val newName = JOptionPane.showInputDialog(
+            this,
+            "Enter new chat name:",
+            session.name
+        )
+        if (newName != null && newName.isNotBlank()) {
+            chatHistoryService.updateSessionName(sessionId, newName.trim())
+            refreshSessionList()
+            // 刷新后根据 sessionId 重新选中对应的显示项
+            val display = displayToId.entries.firstOrNull { it.value == sessionId }?.key
+            if (display != null) {
+                historyCombo.selectedItem = display
+            }
         }
-        // 加载完所有消息后，在底部统一添加胶水
-        ensureBottomGlue()
     }
 
-    // ────────────────── 发送消息 ──────────────────
+    // ────────────────── 消息加载与显示 ──────────────────
+
+    /**
+     * 加载指定会话的第一页消息并刷新消息容器。
+     * @param sessionId 会话 ID
+     */
+    private fun loadSessionMessages(sessionId: String) {
+        currentSessionId = sessionId
+        messagesOffset = 0
+        oldestLoadedTimestamp = Long.MAX_VALUE // 重置
+
+        // 获取最新的 pageSize 条消息（降序）
+        val messages = chatHistoryService.getMessagesDesc(sessionId, limit = pageSize)
+
+        messageContainer.removeAll()
+        // 反转后添加，保证旧在上、新在下
+        messages.reversed().forEach { addMessageToUI(it) }
+        ensureBottomGlue()
+
+        if (messages.isNotEmpty()) {
+            oldestLoadedTimestamp = messages.last().timestamp // messages 已降序，最后一个时间戳最小（最旧）
+        }
+        messagesOffset = messages.size
+
+        SwingUtilities.invokeLater {
+            messageScrollPane.verticalScrollBar.value = messageScrollPane.verticalScrollBar.maximum
+        }
+    }
+
+    /**
+     * 加载更早的历史消息，并插入到消息容器顶部。
+     * 由滚动监听触发。
+     */
+    private fun loadMoreMessages() {
+        val sessionId = currentSessionId ?: return
+        if (isLoadingMore) return
+        isLoadingMore = true
+
+        try {
+            val before = if (oldestLoadedTimestamp == Long.MAX_VALUE) null else oldestLoadedTimestamp
+            val newMessages = chatHistoryService.getMessagesDesc(sessionId, limit = pageSize, beforeTimestamp = before)
+            if (newMessages.isNotEmpty()) {
+                removeTopGlue()
+                // 反转后插入顶部，保持旧消息在上方
+                newMessages.reversed().forEach { addMessageToUI(it, atTop = true) }
+                oldestLoadedTimestamp = newMessages.last().timestamp // 更新最旧时间戳
+                messagesOffset += newMessages.size
+            }
+            ensureTopGlue()
+        } finally {
+            isLoadingMore = false
+        }
+    }
+
+    /** 将单条消息转换为气泡并添加到 UI 容器。 */
+    private fun addMessageToUI(message: ChatMessage, atTop: Boolean = false) {
+        val block = MessageBlock(
+            role = message.role,
+            content = message.content,
+            reasoning = message.reasoning,
+            enableMarkdown = message.role == "assistant",
+            userAvatarUrl = getSelectedTemplate()?.userAvatarUrl,
+            aiAvatarUrl = getSelectedTemplate()?.aiAvatarUrl
+        )
+
+        applyBlockWidth(block)
+
+        val alignment = if (message.role == "user") FlowLayout.RIGHT else FlowLayout.LEFT
+        val wrapper = JPanel(FlowLayout(alignment, 0, 0)).apply {
+            isOpaque = false
+            add(block)
+        }
+
+        if (atTop) {
+            // 插入到容器最开头，保持旧消息在上方
+            messageContainer.add(wrapper, 0)
+        } else {
+            removeBottomGlue()
+            messageContainer.add(wrapper)
+            messageContainer.add(Box.createVerticalGlue())
+        }
+
+        messageContainer.revalidate()
+        messageContainer.repaint()
+    }
+
+    /** 设置滚动监听，当用户滚动到顶部时触发加载更多。 */
+    private fun setupLoadMoreOnScroll() {
+        messageScrollPane.verticalScrollBar.model.addChangeListener {
+            if (messageScrollPane.verticalScrollBar.value == 0) {
+                loadMoreMessages()
+            }
+        }
+    }
+
+    /** 移除容器顶部的垂直胶水组件。 */
+    private fun removeTopGlue() {
+        val components = messageContainer.components
+        if (components.isNotEmpty() && components[0] is Box.Filler) {
+            messageContainer.remove(0)
+        }
+    }
+
+    /** 在容器顶部添加一个垂直胶水，用于后续底部消息的对齐。 */
+    private fun ensureTopGlue() {
+        removeTopGlue()
+        messageContainer.add(Box.createVerticalGlue(), 0)
+        messageContainer.revalidate()
+        messageContainer.repaint()
+    }
+
+    /** 移除所有垂直胶水，避免重复添加。 */
+    private fun removeBottomGlue() {
+        val components = messageContainer.components
+        for (i in components.indices.reversed()) {
+            if (components[i] is Box.Filler) {
+                messageContainer.remove(i)
+            }
+        }
+    }
+
+    /** 确保消息容器底部有一个垂直胶水吸收多余空间。 */
+    private fun ensureBottomGlue() {
+        removeBottomGlue()
+        messageContainer.add(Box.createVerticalGlue())
+        messageContainer.revalidate()
+        messageContainer.repaint()
+    }
+
+    /** 根据视图宽度动态调整气泡最大宽度。 */
+    private fun applyBlockWidth(block: MessageBlock) {
+        val viewport = messageScrollPane.viewport
+        val viewWidth = viewport.width
+        if (viewWidth <= 0) return
+
+        val ratio = if (block.role == "user") 0.6 else 0.75
+        val maxWidth = (viewWidth * ratio).toInt() - bubbleHorizontalMargin
+        block.setMaxContentWidth(maxWidth)
+    }
+
+    /** 刷新所有已渲染气泡的宽度（窗口尺寸变化时）。 */
+    private fun updateAllBubbleWidths() {
+        val viewport = messageScrollPane.viewport
+        val scrollPaneWidth = messageScrollPane.width
+        val viewWidth = when {
+            viewport.width > 0 -> viewport.width
+            scrollPaneWidth > 200 -> scrollPaneWidth - JBUI.scale(20)
+            else -> return  // 窗口尚未完成布局或太小，暂不处理
+        }
+
+        if (viewWidth <= 0) return
+
+        for (comp in messageContainer.components) {
+            if (comp is JPanel) {
+                val block = comp.components.firstOrNull() as? MessageBlock
+                block?.let {
+                    val ratio = if (it.role == "user") 0.6 else 0.75
+                    val maxWidth = (viewWidth * ratio).toInt() - bubbleHorizontalMargin
+                    it.setMaxContentWidth(maxWidth)
+                    comp.revalidate()
+                    comp.repaint()
+                }
+            }
+        }
+        messageContainer.revalidate()
+        messageContainer.repaint()
+    }
+
+    // ────────────────── 消息发送 ──────────────────
+
+    /** 发送当前输入框中的消息。 */
     private fun sendMessage() {
-        val userMessage = inputField.text.trim()
+        if (isSending) return
+        val userMessage = messageTextArea.text.trim()
         if (userMessage.isEmpty()) return
 
-        val session = currentSession ?: return
+        isSending = true
+        messageTextArea.isEnabled = false
 
-        session.messages.add(ChatMessage(role = "user", content = userMessage))
-        addMessageBubble("user", userMessage)
-        inputField.document.remove(0, inputField.document.length)
-        sendButton.isEnabled = false
-        inputField.isEnabled = false
+        val sessionId = currentSessionId ?: return
+
+        val userChatMessage = ChatMessage(role = "user", content = userMessage, timestamp = System.currentTimeMillis())
+        chatHistoryService.addMessage(sessionId, userChatMessage)
+        addMessageToUI(userChatMessage)
+        messageTextArea.document.remove(0, messageTextArea.document.length)
 
         val systemPrompt = getSystemPromptContent()
-        val fullMessagesJson = buildContextMessagesJson(systemPrompt, session)
+        val fullMessagesJson = buildContextMessagesJson(systemPrompt, sessionId)
 
-        // 用于在后台线程和 EDT 之间传递推理内容
         var extractedReasoning: String? = null
 
         val worker = object : SwingWorker<String, Void>() {
@@ -673,9 +815,7 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
                         template.responsePath,
                         template.reasoningPath
                     )
-                    // 将推理内容保存到外部变量
                     extractedReasoning = extracted.reasoning
-                    // 返回主内容
                     extracted.mainContent
                 } catch (e: Exception) {
                     "Error: ${e.message}"
@@ -686,46 +826,46 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
                 try {
                     val response = get()
                     val reasoning = extractedReasoning
-                    session.messages.add(ChatMessage(role = "assistant", content = response, reasoning = reasoning))
-                    addMessageBubble("assistant", response, reasoning)
-                    // 添加完新气泡后，重新调整底部胶水
+                    val assistantMessage = ChatMessage(
+                        role = "assistant",
+                        content = response,
+                        reasoning = reasoning,
+                        timestamp = System.currentTimeMillis()
+                    )
+                    chatHistoryService.addMessage(sessionId, assistantMessage)
+                    addMessageToUI(assistantMessage)
                     ensureBottomGlue()
-                    val activeSessionId = session.id
-                    refreshSessionList()
-                    // 强制恢复原先的会话
-                    val item = displayToId.entries.firstOrNull { it.value == activeSessionId }?.key
-                    if (item != null) {
-                        historyCombo.selectedItem = item
-                    }
-                    // 如果返回回复的会话不是当前选中会话，标记为未读
-                    if (session != currentSession) {
-                        unreadSessions.add(session.id)
-                        // 刷新下拉列表以显示圆点（需要重新绘制 combo）
+
+                    if (sessionId != currentSessionId) {
+                        unreadSessions.add(sessionId)
                         historyCombo.repaint()
                     }
                 } catch (e: Exception) {
-                    addMessageBubble("assistant", "AI: Error - ${e.message}")
+                    addMessageToUI(ChatMessage(role = "assistant", content = "Error: ${e.message}"))
                 } finally {
-                    sendButton.isEnabled = true
-                    inputField.isEnabled = true
-                    inputField.requestFocus()
+                    messageTextArea.isEnabled = true
+                    messageTextArea.requestFocus()
+                    isSending = false
                 }
             }
         }
         worker.execute()
     }
 
-    private fun buildContextMessagesJson(
-        systemPrompt: String,
-        session: ChatSession
-    ): String {
+    /**
+     * 构建包含系统提示词和会话历史的消息 JSON 字符串。
+     * 注意：从数据库加载所有消息以避免缺失，但仅用于当前会话上下文。
+     */
+    private fun buildContextMessagesJson(systemPrompt: String, sessionId: String): String {
         val jsonArray = com.google.gson.JsonArray()
         val systemObj = com.google.gson.JsonObject()
         systemObj.addProperty("role", "system")
         systemObj.addProperty("content", systemPrompt)
         jsonArray.add(systemObj)
 
-        session.messages.forEach { msg ->
+        // 从数据库获取该会话的所有消息（可能较多，但发送时构建完整上下文是必要的）
+        val allMessages = chatHistoryService.getMessages(sessionId, 0, Int.MAX_VALUE)
+        allMessages.forEach { msg ->
             val obj = com.google.gson.JsonObject()
             obj.addProperty("role", msg.role)
             obj.addProperty("content", msg.content)
@@ -734,20 +874,132 @@ class FloatingChatWindow private constructor(private val project: Project) : JDi
         return jsonArray.toString()
     }
 
-    // ────────────────── 单例控制 ──────────────────
-    companion object {
-        private val openWindows = mutableMapOf<Project, FloatingChatWindow>()
+    // ────────────────── 窗口控制 ──────────────────
 
-        fun show(project: Project) {
-            val existing = openWindows[project]
-            if (existing != null && existing.isVisible) {
-                existing.refreshTemplateList()
-                existing.refreshSessionList()
-                existing.toFront()
-                existing.requestFocus()
-            } else {
-                FloatingChatWindow(project).also { openWindows[project] = it }
+    /** 关闭窗口并移除监听器/映射记录。 */
+    private fun closeWindow() {
+        messageBusConnection?.disconnect()
+        messageBusConnection = null
+        isVisible = false
+        dispose()
+        openWindows.remove(project)
+    }
+
+    /** 安装窗口右下角缩放支持。 */
+    private fun installResizeSupport() {
+        val resizeCorner = JPanel().apply {
+            preferredSize = Dimension(20, 20)
+            cursor = Cursor.getPredefinedCursor(Cursor.SE_RESIZE_CURSOR)
+            background = Color(128, 128, 128, 60)
+            border = BorderFactory.createEmptyBorder()
+        }
+
+        var startPoint: Point? = null
+        var startSize: Dimension? = null
+
+        resizeCorner.addMouseListener(object : MouseAdapter() {
+            override fun mousePressed(e: MouseEvent) {
+                startPoint = e.locationOnScreen
+                startSize = size
+            }
+            override fun mouseReleased(e: MouseEvent) {
+                updateAllBubbleWidths()
+            }
+        })
+
+        resizeCorner.addMouseMotionListener(object : MouseMotionAdapter() {
+            override fun mouseDragged(e: MouseEvent) {
+                val start = startPoint ?: return
+                val original = startSize ?: return
+                val current = e.locationOnScreen
+                val dx = current.x - start.x
+                val dy = current.y - start.y
+                size = Dimension(original.width + dx, original.height + dy)
+                validate()
+            }
+        })
+
+        layeredPane.add(resizeCorner, JLayeredPane.POPUP_LAYER)
+
+        addComponentListener(object : ComponentAdapter() {
+            override fun componentResized(e: ComponentEvent?) {
+                resizeCorner.setBounds(width - 22, height - 22, 20, 20)
+            }
+            override fun componentMoved(e: ComponentEvent?) {}
+        })
+
+        resizeCorner.setBounds(width - 22, height - 22, 20, 20)
+    }
+
+    /** 窗口拖拽监听器。 */
+    private inner class DragListener : MouseAdapter() {
+        private var startPoint: Point? = null
+        override fun mousePressed(e: MouseEvent) { startPoint = e.point }
+        override fun mouseDragged(e: MouseEvent) {
+            val current = e.locationOnScreen
+            startPoint?.let {
+                location = Point(current.x - it.x, current.y - it.y)
             }
         }
+    }
+
+    // ────────────────── Prompt 文件操作 ──────────────────
+
+    /** 获取系统提示词文件。位于项目的 `.idea/ai-system-prompt.md`。 */
+    private fun getSystemPromptFile(): File {
+        val ideaDir = File(project.basePath ?: System.getProperty("user.home"), ".idea")
+        if (!ideaDir.exists()) ideaDir.mkdirs()
+        return File(ideaDir, "ai-system-prompt.md")
+    }
+
+    /** 读取系统提示词内容。 */
+    private fun getSystemPromptContent(): String {
+        val file = getSystemPromptFile()
+        if (!file.exists()) {
+            file.writeText("You are a helpful assistant")
+        }
+        return try {
+            val vf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(file)
+            if (vf != null) VfsUtil.loadText(vf) else file.readText()
+        } catch (e: Exception) {
+            "You are a helpful assistant"
+        }
+    }
+
+    /** 更新提示词标签并设置工具提示。 */
+    private fun updatePromptLabel() {
+        val prompt = getSystemPromptContent()
+        promptLabel.text = prompt
+        promptLabel.toolTipText = prompt.lines().firstOrNull() ?: prompt
+    }
+
+    /** 打开系统提示词文件供用户编辑。 */
+    private fun editDefaultSystemPrompt() {
+        val file = getSystemPromptFile()
+        if (!file.exists()) {
+            file.writeText("You are a helpful assistant")
+        }
+        val vf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(file)
+        if (vf != null) {
+            FileEditorManager.getInstance(project).openFile(vf, true)
+        }
+    }
+
+    // ────────────────── 主题更新 ──────────────────
+
+    /** 更新窗口所有组件的主题色（响应 IDE 外观变化）。 */
+    private fun updateTheme() {
+        val bgColor = JBUI.CurrentTheme.Popup.toolbarPanelColor()
+        background = bgColor
+        messageContainer.background = bgColor
+        messageScrollPane.background = bgColor
+        messageScrollPane.viewport.background = bgColor
+
+        for (comp in messageContainer.components) {
+            if (comp is ChatMessageBubble) {
+                comp.refreshTheme()
+            }
+        }
+        SwingUtilities.updateComponentTreeUI(this)
     }
 }

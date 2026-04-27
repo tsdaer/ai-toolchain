@@ -64,9 +64,19 @@ class ReasoningPanel(content: String) : JPanel(BorderLayout()) {
         if (width <= 0 || width == maxWidth) return
         maxWidth = width
         val availableWidth = width - 20
+        // 使用 View 精确计算文本在给定宽度下的所需高度
         reasoningArea.size = Dimension(availableWidth, Short.MAX_VALUE.toInt())
-        val prefHeight = reasoningArea.preferredSize.height
-        reasoningArea.preferredSize = Dimension(availableWidth, prefHeight)
+        // 强制刷新，让 View 更新
+        reasoningArea.revalidate()
+        val view = reasoningArea.ui.getRootView(reasoningArea)
+        if (view != null) {
+            view.setSize(availableWidth.toFloat(), 0f)
+            val prefHeight = view.getPreferredSpan(javax.swing.text.View.Y_AXIS).toInt() + 10 // 留一点 padding
+            reasoningArea.preferredSize = Dimension(availableWidth, prefHeight)
+        } else {
+            // 降级方案：使用 JTextArea 自身计算的 preferredSize
+            reasoningArea.preferredSize = reasoningArea.preferredSize
+        }
         revalidate()
         repaint()
     }

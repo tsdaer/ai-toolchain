@@ -11,13 +11,21 @@ import javax.swing.*
  */
 class ChatMessageBubble(
     private val role: String,      // 仅用于决定背景色
-    private val content: String
+    private val content: String,
+    private val enableMarkdown: Boolean = false
 ) : JPanel(BorderLayout()) {
 
     // 最大气泡宽度
     private var maxBubbleWidth = Int.MAX_VALUE
 
     private val contentPanel = BubbleContentPanel()
+
+    private val messageComponent: JComponent = if (enableMarkdown) {
+        MarkdownRendererPanel().apply { render(content) }
+    } else {
+        createMessageArea()
+    }
+
     private val messageArea = createMessageArea()
 
     init {
@@ -25,8 +33,8 @@ class ChatMessageBubble(
         border = JBUI.Borders.empty(4)
 
         contentPanel.layout = BoxLayout(contentPanel, BoxLayout.Y_AXIS)
-        contentPanel.border = JBUI.Borders.empty(8, 10, 8, 10)
-        contentPanel.add(messageArea)
+        contentPanel.border = JBUI.Borders.empty(8, 10)
+        contentPanel.add(messageComponent)
         add(contentPanel, BorderLayout.CENTER)
     }
 
@@ -55,6 +63,7 @@ class ChatMessageBubble(
     private fun updateMessageAreaSize() {
         val availableWidth = (maxBubbleWidth - 20).coerceAtLeast(50) // 减去圆角内边距
         messageArea.size = Dimension(availableWidth, Short.MAX_VALUE.toInt())
+        messageArea.revalidate()
         val prefHeight = messageArea.preferredSize.height
         messageArea.preferredSize = Dimension(availableWidth, prefHeight)
     }

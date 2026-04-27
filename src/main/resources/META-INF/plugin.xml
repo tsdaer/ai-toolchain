@@ -22,4 +22,9 @@
         <toolWindow factoryClass="com.github.tsdaer.aitoolchain.toolWindow.AiToolchainToolWindowFactory" id="AI Toolchain"/>
         <postStartupActivity implementation="com.github.tsdaer.aitoolchain.startup.AiToolchainStartupActivity" />
     </extensions>
+    <applicationListeners>
+        <listener
+                class="com.github.tsdaer.aitoolchain.lifecycle.DatabaseCleanupListener"
+                topic="com.intellij.ide.AppLifecycleListener"/>
+    </applicationListeners>
 </idea-plugin>

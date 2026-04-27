@@ -1,6 +1,5 @@
 package com.github.tsdaer.aitoolchain.services
 
-import com.github.tsdaer.aitoolchain.model.MessageListDefinition
 import com.intellij.openapi.components.*
 import com.intellij.openapi.project.Project
 import com.intellij.util.xmlb.XmlSerializerUtil
@@ -17,7 +16,6 @@ import com.intellij.util.xmlb.XmlSerializerUtil
 @Service(Service.Level.PROJECT)
 class AiTemplateSettings : PersistentStateComponent<AiTemplateSettings> {
     var templates: MutableList<RequestTemplateBean> = mutableListOf()
-    var messageLists: MutableList<MessageListDefinition> = mutableListOf()
 
     override fun getState(): AiTemplateSettings = this
 

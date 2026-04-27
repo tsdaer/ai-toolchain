@@ -20,9 +20,8 @@ val commonmarkVersion = "0.28.0"
 dependencies {
     intellijPlatform {
         create("CL", "2025.2.5")
-        testFramework(org.jetbrains.intellij.platform.gradle.TestFrameworkType.Platform)
         // Add necessary plugin dependencies for compilation here, example:
-        bundledPlugin("org.intellij.plugins.markdown")
+        // bundledPlugin("org.intellij.plugins.markdown")
     }
     implementation("org.commonmark:commonmark:${commonmarkVersion}")
     implementation("org.commonmark:commonmark-ext-gfm-tables:${commonmarkVersion}")
@@ -35,6 +34,10 @@ dependencies {
     implementation("org.commonmark:commonmark-ext-yaml-front-matter:${commonmarkVersion}")
     implementation("org.commonmark:commonmark-ext-heading-anchor:${commonmarkVersion}")
     implementation("org.commonmark:commonmark-ext-ins:${commonmarkVersion}")
+
+    // 使用数据库完成聊天消息的存取
+    implementation("org.xerial:sqlite-jdbc:3.53.0.0")
+
 }
 
 // Configure IntelliJ Platform Gradle Plugin - read more: https://plugins.jetbrains.com/docs/intellij/tools-intellij-platform-gradle-plugin-extension.html
