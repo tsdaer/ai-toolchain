@@ -1,5 +1,6 @@
 package com.github.tsdaer.aitoolchain.ui
 
+import com.github.tsdaer.aitoolchain.ui.markdownRenderer.MarkdownRendererPanel
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
 import java.awt.*

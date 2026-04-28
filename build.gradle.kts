@@ -10,6 +10,9 @@ plugins {
 
 val commonmarkVersion = "0.28.0"
 
+val sqliteVersion = "3.53.0.0"
+val latexVersion = "1.3.9-kt2.1.0"
+
     repositories {
     mavenCentral()
     intellijPlatform {
@@ -23,6 +26,8 @@ dependencies {
         // Add necessary plugin dependencies for compilation here, example:
         // bundledPlugin("org.intellij.plugins.markdown")
     }
+    implementation("org.jetbrains.kotlin:kotlin-stdlib")
+
     implementation("org.commonmark:commonmark:${commonmarkVersion}")
     implementation("org.commonmark:commonmark-ext-gfm-tables:${commonmarkVersion}")
     implementation("org.commonmark:commonmark-ext-gfm-strikethrough:${commonmarkVersion}")
@@ -36,8 +41,9 @@ dependencies {
     implementation("org.commonmark:commonmark-ext-ins:${commonmarkVersion}")
 
     // 使用数据库完成聊天消息的存取
-    implementation("org.xerial:sqlite-jdbc:3.53.0.0")
+    implementation("org.xerial:sqlite-jdbc:${sqliteVersion}")
 
+    implementation("org.scilab.forge:jlatexmath:1.0.7")
 }
 
 // Configure IntelliJ Platform Gradle Plugin - read more: https://plugins.jetbrains.com/docs/intellij/tools-intellij-platform-gradle-plugin-extension.html

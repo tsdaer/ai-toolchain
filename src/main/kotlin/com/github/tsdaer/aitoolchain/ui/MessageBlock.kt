@@ -82,7 +82,7 @@ class MessageBlock(
     private fun loadAvatarAsync(urlString: String) {
         ApplicationManager.getApplication().executeOnPooledThread {
             try {
-                val url = URL(urlString)
+                val url = java.net.URI(urlString).toURL()
                 val connection = url.openConnection()
                 connection.connectTimeout = 5000
                 connection.readTimeout = 5000

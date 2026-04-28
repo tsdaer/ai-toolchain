@@ -16,10 +16,21 @@
             <keyboard-shortcut keymap="$default" first-keystroke="ctrl shift L"/>
             <add-to-group group-id="ToolsMenu" anchor="last"/>
         </action>
+
+        <action id="MarkdownDemoPreview" class="com.github.tsdaer.aitoolchain.test.ShowMarkdownDemoAction"
+                text="Show Markdown Demo" description="Opens a preview panel for Markdown rendering">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </action>
+
     </actions>
 
     <extensions defaultExtensionNs="com.intellij">
         <toolWindow factoryClass="com.github.tsdaer.aitoolchain.toolWindow.AiToolchainToolWindowFactory" id="AI Toolchain"/>
+        <toolWindow
+                id="Markdown Preview"
+                anchor="bottom"
+                canCloseContents="true"
+                factoryClass="com.github.tsdaer.aitoolchain.test.MarkdownPreviewToolWindowFactory"/>
         <postStartupActivity implementation="com.github.tsdaer.aitoolchain.startup.AiToolchainStartupActivity" />
     </extensions>
     <applicationListeners>
