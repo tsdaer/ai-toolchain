@@ -9,14 +9,6 @@
     <resource-bundle>messages.AiToolchainBundle</resource-bundle>
 
     <actions>
-        <action id="ai.toolchain.ShowFloatingChat"
-                class="com.github.tsdaer.aitoolchain.actions.ShowFloatingChatAction"
-                text="Show AI Chat"
-                description="Open floating AI chat window">
-            <keyboard-shortcut keymap="$default" first-keystroke="ctrl shift L"/>
-            <add-to-group group-id="ToolsMenu" anchor="last"/>
-        </action>
-
         <action id="MarkdownDemoPreview" class="com.github.tsdaer.aitoolchain.test.ShowMarkdownDemoAction"
                 text="Show Markdown Demo" description="Opens a preview panel for Markdown rendering">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
@@ -25,7 +17,16 @@
     </actions>
 
     <extensions defaultExtensionNs="com.intellij">
-        <toolWindow factoryClass="com.github.tsdaer.aitoolchain.toolWindow.AiToolchainToolWindowFactory" id="AI Toolchain"/>
+        <toolWindow
+                id="AI Toolchain"
+                anchor="bottom"
+                canCloseContents="true"
+                factoryClass="com.github.tsdaer.aitoolchain.toolWindow.TemplateListWindowFactory"/>
+        <toolWindow
+                id="AI Chat"
+                anchor="right"
+                canCloseContents="false"
+                factoryClass="com.github.tsdaer.aitoolchain.toolWindow.ChatToolWindowFactory"/>
         <toolWindow
                 id="Markdown Preview"
                 anchor="bottom"

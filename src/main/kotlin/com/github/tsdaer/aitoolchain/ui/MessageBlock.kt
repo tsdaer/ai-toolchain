@@ -1,13 +1,12 @@
 package com.github.tsdaer.aitoolchain.ui
 
 import com.intellij.openapi.application.ApplicationManager
-import com.intellij.ui.JBColor
+import com.intellij.openapi.project.Project
 import com.intellij.ui.svg.renderSvgWithSize
 import com.intellij.util.ui.ImageUtil
 import com.intellij.util.ui.JBUI
 import java.awt.*
 import java.awt.image.BufferedImage
-import java.net.URL
 import javax.imageio.ImageIO
 import javax.swing.*
 
@@ -20,7 +19,9 @@ class MessageBlock(
     reasoning: String? = null,
     userAvatarUrl: String? = null,
     aiAvatarUrl: String? = null,
-    enableMarkdown: Boolean
+    enableMarkdown: Boolean,
+    private val project: Project,
+    private val messageId: Long? = null
 ) : JPanel(BorderLayout()) {
 
     private var maxContentWidth = Int.MAX_VALUE
@@ -32,7 +33,7 @@ class MessageBlock(
     private val contentPanel = JPanel().apply {
         layout = BoxLayout(this, BoxLayout.Y_AXIS)
         isOpaque = false
-        alignmentX = Component.LEFT_ALIGNMENT
+        alignmentX = if (role == "user") Component.RIGHT_ALIGNMENT else Component.LEFT_ALIGNMENT
     }
     private var reasoningPanel: ReasoningPanel? = null
     private val bubble: ChatMessageBubble
@@ -46,8 +47,9 @@ class MessageBlock(
         bubble = ChatMessageBubble(
             role = role,
             content = content,
-            enableMarkdown = enableMarkdown
-        )
+            enableMarkdown = enableMarkdown,
+            project = project,
+            messageId = messageId)
 
         // 构建垂直内容列
         if (!reasoning.isNullOrBlank()) {
@@ -76,6 +78,13 @@ class MessageBlock(
 
         // 异步加载实际头像 URL
         currentAvatarUrl?.let { loadAvatarAsync(it) }
+
+        // 设置子组件水平对齐，使气泡和推理面板贴边显示
+        val alignX = if (role == "user") Component.RIGHT_ALIGNMENT else Component.LEFT_ALIGNMENT
+        reasoningPanel?.alignmentX = alignX
+        bubble.alignmentX = alignX
+        contentPanel.layout = VerticalFixedWidthLayout(2)
+        (contentPanel.layout as VerticalFixedWidthLayout).setAnchorComponent(bubble)
     }
 
     // ──── 异步头像加载 ──────────────────────────────────────
@@ -133,7 +142,7 @@ class MessageBlock(
         if (width <= 0 || width == maxContentWidth) return
         maxContentWidth = width
         reasoningPanel?.setMaxContentWidth(width)
-        bubble.setMaxBubbleWidth(width)
+        bubble.setMaxContainerWidth(width)
         revalidate()
         repaint()
     }
@@ -154,30 +163,22 @@ class MessageBlock(
     private fun createDefaultAvatar(text: String, bgColor: Color): ImageIcon {
         val size = 36
         val image = ImageUtil.createImage(size, size, BufferedImage.TYPE_INT_ARGB)
-        val g2 = image.createGraphics().apply {
-            setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-            color = bgColor
-            fillOval(0, 0, size, size)
-            color = JBColor.WHITE
-            font = Font("SansSerif", Font.BOLD, 16)
-            val fm = fontMetrics
-            val x = (size - fm.stringWidth(text)) / 2
-            val y = (size - fm.height) / 2 + fm.ascent
-            drawString(text, x, y)
-            dispose()
-        }
         return ImageIcon(image)
     }
 
     override fun getMaximumSize(): Dimension {
-        val pref = preferredSize
+        val pref = super.getPreferredSize()
         return Dimension(pref.width, Int.MAX_VALUE)
     }
 
     override fun getPreferredSize(): Dimension {
         val pref = super.getPreferredSize()
         val avatarWidth = if (role == "user") 0 else 44
-        val maxTotal = maxContentWidth + avatarWidth
+        val maxTotal = if (maxContentWidth > Int.MAX_VALUE - avatarWidth) {
+            Int.MAX_VALUE
+        } else {
+            maxContentWidth + avatarWidth
+        }
         return Dimension(minOf(pref.width, maxTotal), pref.height)
     }
 }

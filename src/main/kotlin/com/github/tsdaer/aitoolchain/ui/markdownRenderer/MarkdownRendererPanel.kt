@@ -76,6 +76,8 @@ class MarkdownRendererPanel : JPanel() {
     // 保存最近渲染的原始 Markdown，用于主题/配色切换时自动重绘
     private var lastMarkdown: String = ""
 
+    fun getMarkdownSource(): String = lastMarkdown
+
     // 用于关联消息总线连接的释放
     private var messageBusConnection: Disposable? = null
 
@@ -188,6 +190,10 @@ class MarkdownRendererPanel : JPanel() {
                 return Font(face, Font.PLAIN, size)
             }
 
+        // ---------- 图片缓存 ----------
+        private val imageCacheLock = Any()
+        private val imageCache = HashMap<String, ImageIcon?>()  // null 表示加载失败
+
         /**
          * 将内联节点树转换为 [StyledDocument] 文本，应用到 [textPane]。
          * 后续可通过 [textPane] 的文档获取富文本内容。
@@ -197,7 +203,7 @@ class MarkdownRendererPanel : JPanel() {
             installLinkHandlerIfNeeded(textPane)
             var child = parentNode.firstChild
             while (child != null) {
-                appendInlineNode(textPane,doc, child)
+                appendInlineNode(textPane, doc, child)
                 child = child.next
             }
         }
@@ -327,9 +333,9 @@ class MarkdownRendererPanel : JPanel() {
                                     StyleConstants.setForeground(style, MarkdownColors.imageAltForeground)
                                     doc.insertString(currentOffset, "[Image: ${node.destination}]", style)
                                 }
-                                textPane.invalidate()               // 标记为无效，下次查询时重新计算
-                                textPane.setSize(textPane.width, textPane.preferredSize.height) // 立即同步高度
-                                textPane.revalidate()               // 触发自身的布局重算
+                                textPane.invalidate()
+                                textPane.setSize(textPane.width, textPane.preferredSize.height)
+                                textPane.revalidate()
                                 textPane.repaint()
 
                                 var parent = textPane.parent
@@ -373,7 +379,7 @@ class MarkdownRendererPanel : JPanel() {
                     doc.insertString(doc.length, child.literal, combinedStyle)
                 } else {
                     // 嵌套内联样式（例如加粗中的删除线）递归处理
-                    appendInlineNode(textPane,doc, child)
+                    appendInlineNode(textPane, doc, child)
                 }
                 child = child.next
             }
@@ -404,8 +410,20 @@ class MarkdownRendererPanel : JPanel() {
         }
 
         private fun loadImageIconAsync(source: String, callback: (ImageIcon?) -> Unit) {
+            // 1. 检查缓存
+            synchronized(imageCacheLock) {
+                if (imageCache.containsKey(source)) {
+                    callback(imageCache[source])
+                    return
+                }
+            }
+            // 2. 缓存未命中，后台加载
             thread(isDaemon = true) {
                 val icon = loadImageIcon(source)
+                // 3. 存入缓存（包括 null，表示加载失败，避免重复尝试）
+                synchronized(imageCacheLock) {
+                    imageCache[source] = icon
+                }
                 callback(icon)
             }
         }
@@ -425,6 +443,7 @@ class MarkdownRendererPanel : JPanel() {
                     } else {
                         Cursor.getDefaultCursor()
                     }
+                    pane.toolTipText = linkUrl
                 }
             }
 
@@ -437,12 +456,13 @@ class MarkdownRendererPanel : JPanel() {
                     val linkUrl = attr.getAttribute(LinkNavigationService.LINK_ATTRIBUTE) as? String ?: return
                     LinkNavigationService.navigate(pane, linkUrl)
                 }
+                override fun mouseExited(e: MouseEvent) {
+                    (e.source as? JTextPane)?.toolTipText = null
+                }
             }
 
             textPane.addMouseMotionListener(motionListener)
             textPane.addMouseListener(clickListener)
         }
-
-
     }
 }

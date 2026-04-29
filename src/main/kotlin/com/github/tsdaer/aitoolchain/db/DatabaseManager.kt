@@ -127,7 +127,8 @@ class DatabaseManager {
                     messages.add(ChatMessage(
                         role = rs.getString("role"),
                         content = rs.getString("content"),
-                        reasoning = rs.getString("reasoning")
+                        reasoning = rs.getString("reasoning"),
+                        id = rs.getLong("id")
                     ))
                 }
             }
@@ -138,9 +139,9 @@ class DatabaseManager {
     fun getMessagesDesc(sessionId: String, limit: Int, beforeTimestamp: Long? = null): List<ChatMessage> {
         val messages = mutableListOf<ChatMessage>()
         val sql = if (beforeTimestamp != null) {
-            "SELECT role, content, reasoning, timestamp FROM chat_message WHERE session_id = ? AND timestamp < ? ORDER BY timestamp DESC LIMIT ?"
+            "SELECT id, role, content, reasoning, timestamp FROM chat_message WHERE session_id = ? AND timestamp < ? ORDER BY timestamp DESC LIMIT ?"
         } else {
-            "SELECT role, content, reasoning, timestamp FROM chat_message WHERE session_id = ? ORDER BY timestamp DESC LIMIT ?"
+            "SELECT id, role, content, reasoning, timestamp FROM chat_message WHERE session_id = ? ORDER BY timestamp DESC LIMIT ?"
         }
         getConnection().prepareStatement(sql).use { stmt ->
             stmt.setString(1, sessionId)
@@ -155,7 +156,8 @@ class DatabaseManager {
                         role = rs.getString("role"),
                         content = rs.getString("content"),
                         reasoning = rs.getString("reasoning"),
-                        timestamp = rs.getLong("timestamp")
+                        timestamp = rs.getLong("timestamp"),
+                        id = rs.getLong("id")
                     ))
                 }
             }
@@ -172,6 +174,17 @@ class DatabaseManager {
             stmt.setString(3, message.content)
             stmt.setString(4, message.reasoning)
             stmt.setLong(5, System.currentTimeMillis())
+            stmt.executeUpdate()
+        }
+    }
+
+    // 更新消息内容
+    fun updateMessageContent(messageId: Long, newContent: String) {
+        getConnection().prepareStatement(
+            "UPDATE chat_message SET content = ? WHERE id = ?"
+        ).use { stmt ->
+            stmt.setString(1, newContent)
+            stmt.setLong(2, messageId)
             stmt.executeUpdate()
         }
     }

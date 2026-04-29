@@ -54,6 +54,10 @@ class ChatHistoryService {
         dbManager.addMessage(sessionId, message)
     }
 
+    fun updateMessageContent(messageId: Long, newContent: String) {
+        dbManager.updateMessageContent(messageId, newContent)
+    }
+
     // ---- 初始化（迁移） ----
     fun init() {
         // 程序启动时调用，传入旧的 XML 数据（若存在）
