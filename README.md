@@ -1,51 +1,82 @@
-# ai-toolchain
+# AI Toolchain
 
-![Build](https://github.com/tsdaer/ai-toolchain/workflows/Build/badge.svg)
 [![Version](https://img.shields.io/jetbrains/plugin/v/MARKETPLACE_ID.svg)](https://plugins.jetbrains.com/plugin/MARKETPLACE_ID)
 [![Downloads](https://img.shields.io/jetbrains/plugin/d/MARKETPLACE_ID.svg)](https://plugins.jetbrains.com/plugin/MARKETPLACE_ID)
 
-## Template ToDo list
-- [x] Create a new [IntelliJ Platform Plugin Template][template] project.
-- [ ] Get familiar with the [template documentation][template].
-- [ ] Adjust the [group](./gradle.properties), as well as the [id](./src/main/resources/META-INF/plugin.xml), [name](./src/main/resources/META-INF/plugin.xml), and [sources package](./src/main/kotlin).
-- [ ] Adjust the plugin description in `README` (see [Tips][docs:plugin-description])
-- [ ] Review the [Legal Agreements](https://plugins.jetbrains.com/docs/marketplace/legal-agreements.html?from=IJPluginTemplate).
-- [ ] [Publish a plugin manually](https://plugins.jetbrains.com/docs/intellij/publishing-plugin.html?from=IJPluginTemplate) for the first time.
-- [ ] Set the `MARKETPLACE_ID` in the above README badges. You can obtain it once the plugin is published to JetBrains Marketplace.
-- [ ] Set the [Plugin Signing](https://plugins.jetbrains.com/docs/intellij/plugin-signing.html?from=IJPluginTemplate) related [secrets](https://github.com/JetBrains/intellij-platform-plugin-template#environment-variables).
-- [ ] Set the [Deployment Token](https://plugins.jetbrains.com/docs/marketplace/plugin-upload.html?from=IJPluginTemplate).
-- [ ] Click the <kbd>Watch</kbd> button on the top of the [IntelliJ Platform Plugin Template][template] to be notified about releases containing new features and fixes.
-
 <!-- Plugin description -->
-This Fancy IntelliJ Platform Plugin is going to be your implementation of the brilliant ideas that you have.
+**AI Toolchain** supercharges your JetBrains IDE with a fully integrated AI chat workspace.  
+Manage multiple chat sessions, define reusable HTTP request templates, and get beautifully rendered responses – all without leaving the editor.
 
-This specific section is a source for the [plugin.xml](/src/main/resources/META-INF/plugin.xml) file which will be extracted by the [Gradle](/build.gradle.kts) during the build process.
-
-To keep everything working, do not remove `<!-- ... -->` sections. 
+- **Multi‑session chat** – switch between conversations, rename them, and pick up where you left off.
+- **Custom templates** – create, edit, and organise HTTP request templates with placeholder substitution.
+- **Rich Markdown display** – headings, code blocks with syntax highlighting, tables, blockquotes, and LaTeX formulas are rendered natively.
+- **Admonitions (callouts)** – Note, Tip, Important, Warning, and Caution blocks with coloured borders and icons.
+- **Reasoning & avatars** – view collapsible reasoning panels and configurable user/AI avatars.
+- **Message editing** – double‑click any AI message to edit it, then update the persistent history.
+- **Persistent storage** – all sessions and messages are stored in a local SQLite database, loaded on demand with infinite scroll.
+- **Deep IDE integration** – `psi_element://` links navigate to source code, ToolWindow panels stay in sync with your project, and the UI follows your theme.
 <!-- Plugin description end -->
+
+## Features
+
+### Smart Chat Interface
+- **Tool Window integration** – open `AI Toolchain` or `AI Chat` from the side bar or via actions.
+- **Multi‑line input** – use `Shift+Enter` for new lines, `Enter` to send.
+- **Unread message indicators** – see which conversations have new replies at a glance.
+
+### Markdown & Math Rendering
+- Full CommonMark support: paragraphs, headings, code blocks (with language detection and IntelliJ native highlighting), lists, blockquotes, thematic breaks.
+- **LaTeX** – inline `$...$` and block `$$...$$` formulas are rendered as scalable icons using *JLaTeXMath*.
+- **Tables** – aligned grid rendered with native `JTextPane` components, header row highlighted.
+- **Images** – asynchronous loading, high‑quality scaling, and a configurable maximum width.
+
+### Templates & Settings
+- **Template editor dialog** – configure HTTP endpoints, headers, body, and system prompts.
+- **Message list editor** – customise system messages and define prompt sequences.
+- **Placeholder substitution** – inject dynamic values before API calls.
+- **Prompt file watcher** – automatically reloads instructions when `prompt.md` changes.
+
+### Persistent History
+- Fully replaced XML‑based storage with **SQLite** (`chat_session` and `chat_message` tables).
+- **Pagination & infinite scroll** – older messages load as you scroll up.
+- **Graceful shutdown** – database connection is closed safely via `AppLifecycleListener`.
+
+### Developer‑friendly Extras
+- `psi_element://` link navigation jumps to classes, methods, or files inside the IDE.
+- Theme‑aware colour system – text, code backgrounds, and borders adapt to light/dark/other L&Fs.
+- Markdown demo action (`Show Markdown Demo`) lets you preview any Markdown content right inside the IDE.
 
 ## Installation
 
-- Using the IDE built-in plugin system:
+- **From the Marketplace**  
+  <kbd>Settings/Preferences</kbd> > <kbd>Plugins</kbd> > <kbd>Marketplace</kbd> > search for **AI Toolchain** > <kbd>Install</kbd>
 
-  <kbd>Settings/Preferences</kbd> > <kbd>Plugins</kbd> > <kbd>Marketplace</kbd> > <kbd>Search for "ai-toolchain"</kbd> >
-  <kbd>Install</kbd>
+- **From JetBrains Marketplace website**  
+  Open [https://plugins.jetbrains.com/plugin/MARKETPLACE_ID](https://plugins.jetbrains.com/plugin/MARKETPLACE_ID) and click <kbd>Install to …</kbd>.
 
-- Using JetBrains Marketplace:
+- **Manual installation**  
+  Download the [latest release](https://github.com/tsdaer/ai-toolchain/releases/latest) and use  
+  <kbd>Settings/Preferences</kbd> > <kbd>Plugins</kbd> > <kbd>⚙️</kbd> > <kbd>Install plugin from disk…</kbd>
 
-  Go to [JetBrains Marketplace](https://plugins.jetbrains.com/plugin/MARKETPLACE_ID) and install it by clicking the <kbd>Install to ...</kbd> button in case your IDE is running.
+## Usage
 
-  You can also download the [latest release](https://plugins.jetbrains.com/plugin/MARKETPLACE_ID/versions) from JetBrains Marketplace and install it manually using
-  <kbd>Settings/Preferences</kbd> > <kbd>Plugins</kbd> > <kbd>⚙️</kbd> > <kbd>Install plugin from disk...</kbd>
+1. Open the **AI Toolchain** tool window (usually docked on the right).
+2. Create a new session with the `+` button, or rename an existing one by double‑clicking its name.
+3. Configure your request templates via the template editor – set API endpoint, headers, system prompts, and optional avatars.
+4. Send a message – the response will be rendered with Markdown, code highlighting, and collapsible reasoning blocks.
+5. Edit any message by double‑clicking the bubble. Press <kbd>Enter</kbd> to save or <kbd>Escape</kbd> to cancel.
 
-- Manually:
+## Building from Source
 
-  Download the [latest release](https://github.com/tsdaer/ai-toolchain/releases/latest) and install it manually using
-  <kbd>Settings/Preferences</kbd> > <kbd>Plugins</kbd> > <kbd>⚙️</kbd> > <kbd>Install plugin from disk...</kbd>
+```bash
+git clone https://github.com/tsdaer/ai-toolchain.git
+cd ai-toolchain
+./gradlew buildPlugin
+```
 
+The plugin distribution zip will be in build/distributions/.
 
----
-Plugin based on the [IntelliJ Platform Plugin Template][template].
+## Acknowledgements
 
-[template]: https://github.com/JetBrains/intellij-platform-plugin-template
-[docs:plugin-description]: https://plugins.jetbrains.com/docs/intellij/plugin-user-experience.html#plugin-description-and-presentation
+This plugin began as a fork of the IntelliJ Platform Plugin Template.
+Markdown processing: commonmark-java · LaTeX rendering: JLaTeXMath · Database: SQLite JDBC.

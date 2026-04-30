@@ -1,10 +1,11 @@
 <!-- Plugin Configuration File. Read more: https://plugins.jetbrains.com/docs/intellij/plugin-configuration-file.html -->
 <idea-plugin>
     <id>com.github.tsdaer.aitoolchain</id>
-    <name>ai-toolchain</name>
+    <name>AI Toolchain</name>
     <vendor>tsdaer</vendor>
 
     <depends>com.intellij.modules.platform</depends>
+    <depends>com.intellij.modules.lang</depends>
 
     <resource-bundle>messages.AiToolchainBundle</resource-bundle>
 
@@ -15,8 +16,8 @@
         </action>
 
     </actions>
-
     <extensions defaultExtensionNs="com.intellij">
+        <notificationGroup displayType="BALLOON" id="AI Toolchain"/>
         <toolWindow
                 id="AI Toolchain"
                 anchor="bottom"

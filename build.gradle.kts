@@ -13,7 +13,7 @@ val commonmarkVersion = "0.28.0"
 val sqliteVersion = "3.53.0.0"
 val latexVersion = "1.0.7"
 
-    repositories {
+repositories {
     mavenCentral()
     intellijPlatform {
         defaultRepositories()

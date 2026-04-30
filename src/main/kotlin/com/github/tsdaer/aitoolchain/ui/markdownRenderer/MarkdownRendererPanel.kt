@@ -4,7 +4,10 @@ import com.github.tsdaer.aitoolchain.ui.markdownRenderer.blockRenderer.BlockRend
 import com.github.tsdaer.aitoolchain.ui.markdownRenderer.latex.LaTeXExtension
 import com.github.tsdaer.aitoolchain.ui.markdownRenderer.latex.LaTeXInline
 import com.github.tsdaer.aitoolchain.ui.markdownRenderer.latex.LaTeXRenderer
+import com.github.tsdaer.aitoolchain.ui.markdownRenderer.linkNavigation.LinkNavigationService
+import com.intellij.ide.DataManager
 import com.intellij.openapi.Disposable
+import com.intellij.openapi.actionSystem.CommonDataKeys
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.editor.colors.EditorColorsListener
 import com.intellij.openapi.editor.colors.EditorColorsManager
@@ -454,7 +457,9 @@ class MarkdownRendererPanel : JPanel() {
                     val pos = pane.viewToModel2D(e.point) ?: return
                     val attr = pane.styledDocument.getCharacterElement(pos).attributes
                     val linkUrl = attr.getAttribute(LinkNavigationService.LINK_ATTRIBUTE) as? String ?: return
-                    LinkNavigationService.navigate(pane, linkUrl)
+                    val dataContext = DataManager.getInstance().getDataContext(pane)
+                    val project = CommonDataKeys.PROJECT.getData(dataContext)
+                    LinkNavigationService.navigate(project, linkUrl)
                 }
                 override fun mouseExited(e: MouseEvent) {
                     (e.source as? JTextPane)?.toolTipText = null
@@ -464,5 +469,6 @@ class MarkdownRendererPanel : JPanel() {
             textPane.addMouseMotionListener(motionListener)
             textPane.addMouseListener(clickListener)
         }
+
     }
 }

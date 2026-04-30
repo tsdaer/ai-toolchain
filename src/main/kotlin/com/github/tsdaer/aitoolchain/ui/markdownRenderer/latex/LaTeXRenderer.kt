@@ -3,9 +3,14 @@ package com.github.tsdaer.aitoolchain.ui.markdownRenderer.latex
 import com.intellij.ui.JBColor
 import org.scilab.forge.jlatexmath.TeXConstants
 import org.scilab.forge.jlatexmath.TeXFormula
+import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
+import java.awt.event.MouseAdapter
+import java.awt.event.MouseEvent
 import java.awt.image.BufferedImage
 import javax.swing.Icon
 import javax.swing.ImageIcon
+import javax.swing.JLabel
 
 object LaTeXRenderer {
 
@@ -25,7 +30,7 @@ object LaTeXRenderer {
     fun renderBlockLatex(latex: String): Icon {
         return cache.getOrPut("latexBlock:$latex") {
             val formula = TeXFormula(latex)
-            val teXIcon = formula.createTeXIcon(TeXConstants.STYLE_DISPLAY, 18f)
+            val teXIcon = formula.createTeXIcon(TeXConstants.STYLE_DISPLAY, 16f)
             LaTeXIcon(teXIcon)
         }
     }

@@ -6,7 +6,7 @@ import org.commonmark.parser.Parser
 class LaTeXExtension : Parser.ParserExtension {
     override fun extend(parserBuilder: Parser.Builder) {
         parserBuilder.customDelimiterProcessor(LaTeXDelimiterProcessor())
-        parserBuilder.customBlockParserFactory(LaTeXBlockParser.Factory())
+        // parserBuilder.customBlockParserFactory(LaTeXBlockParser.Factory())
     }
 
     companion object {

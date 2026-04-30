@@ -142,7 +142,7 @@ class MessageBlock(
         if (width <= 0 || width == maxContentWidth) return
         maxContentWidth = width
         reasoningPanel?.setMaxContentWidth(width)
-        bubble.setMaxContainerWidth(width)
+        bubble.setMaxContainerWidth(width - 64)
         revalidate()
         repaint()
     }
